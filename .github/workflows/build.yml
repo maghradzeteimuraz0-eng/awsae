@@ -1,0 +1,122 @@
+name: Build Ghast Hunter jar (Minecraft 1.21.11)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the mod source is there
+        run: |
+          if [ ! -f src/main/java/ghasthunter/GhastHunter.java ]; then
+            echo "::error::src/main/java/ghasthunter/GhastHunter.java is missing. Upload the src folder too."
+            exit 1
+          fi
+
+      - name: Create build files if they are missing
+        run: |
+          mkdir -p src/main/resources/assets/ghasthunter/lang
+
+          [ -f settings.gradle ] || cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  maven { url = 'https://maven.fabricmc.net/' }
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          EOF
+
+          [ -f gradle.properties ] || cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx1G
+          minecraft_version=1.21.11
+          yarn_mappings=1.21.11+build.4
+          loader_version=0.18.4
+          fabric_api_version=0.141.1+1.21.11
+          mod_version=1.0.0
+          EOF
+
+          [ -f build.gradle ] || cat > build.gradle <<'EOF'
+          plugins { id 'fabric-loom' version '1.14-SNAPSHOT' }
+          version = project.mod_version
+          base { archivesName = 'ghasthunter' }
+          dependencies {
+              minecraft "com.mojang:minecraft:${project.minecraft_version}"
+              mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+              modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+              modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+          }
+          tasks.withType(JavaCompile).configureEach { it.options.release = 21 }
+          java {
+              sourceCompatibility = JavaVersion.VERSION_21
+              targetCompatibility = JavaVersion.VERSION_21
+          }
+          EOF
+
+          [ -f src/main/resources/fabric.mod.json ] || cat > src/main/resources/fabric.mod.json <<'EOF'
+          {
+            "schemaVersion": 1,
+            "id": "ghasthunter",
+            "version": "1.0.0",
+            "name": "Ghast Hunter",
+            "description": "Press G: finds ghasts, flies around walls, kills them, eats gapples, refills magma, dumps loot in /ec.",
+            "license": "MIT",
+            "environment": "client",
+            "entrypoints": { "client": ["ghasthunter.GhastHunter"] },
+            "depends": {
+              "fabricloader": ">=0.18.0",
+              "minecraft": "1.21.11",
+              "fabric-api": "*",
+              "java": ">=21"
+            }
+          }
+          EOF
+
+          [ -f src/main/resources/assets/ghasthunter/lang/en_us.json ] || cat > src/main/resources/assets/ghasthunter/lang/en_us.json <<'EOF'
+          {
+            "key.ghasthunter.toggle": "Toggle Ghast Hunter",
+            "key.category.ghasthunter.main": "Ghast Hunter"
+          }
+          EOF
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.2.1
+
+      - name: Build the jar
+        run: gradle build --no-daemon
+
+      - name: Check the jar has the mod inside
+        run: |
+          ls -l build/libs
+          unzip -l build/libs/ghasthunter-*.jar | grep -q "ghasthunter/GhastHunter.class" || { echo "::error::Jar has no mod code"; exit 1; }
+          unzip -l build/libs/ghasthunter-*.jar | grep -q "fabric.mod.json" || { echo "::error::Jar has no fabric.mod.json"; exit 1; }
+
+      - name: Keep the jar as a workflow download
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghasthunter-jar
+          path: build/libs/*.jar
+
+      - name: Publish a release with the jar
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Ghast Hunter build ${{ github.run_number }}
+          body: Put the .jar in your mods folder. Needs Minecraft 1.21.11, Fabric Loader and Fabric API.
+          files: build/libs/*.jar
