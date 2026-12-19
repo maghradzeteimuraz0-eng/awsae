@@ -1,0 +1,53 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.2.1
+
+      - name: Check source files are present
+        run: |
+          test -f src/main/java/ghasthunter/GhastHunter.java || (echo "GhastHunter.java is missing - upload the src folder too" && exit 1)
+          test -f src/main/resources/fabric.mod.json || (echo "fabric.mod.json is missing - upload the src folder too" && exit 1)
+
+      - name: Build jar
+        run: gradle build --no-daemon
+
+      - name: Check jar is not empty
+        run: |
+          ls -l build/libs
+          unzip -l build/libs/ghasthunter-*.jar | grep -q "ghasthunter/GhastHunter.class" || (echo "Jar has no mod code" && exit 1)
+
+      - name: Save jar as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghasthunter-jar
+          path: build/libs/*.jar
+
+      - name: Publish release with the jar
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Ghast Hunter build ${{ github.run_number }}
+          body: Download the .jar below and put it in your mods folder (Minecraft 1.21.11, Fabric Loader, Fabric API).
+          files: build/libs/*.jar
